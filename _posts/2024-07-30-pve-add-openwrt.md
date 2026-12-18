@@ -1,130 +1,33 @@
 ---
-layout: post 
-title: 搭建旁路由+科学上网
-date: 2024-08-04 
+layout: post
+title: 在 PVE 上搭建 OpenWrt 局域网测试环境
+date: 2024-08-04
 tags: OpenWrt
 ---
-## 起因
 
-旁路由可以不影响主路由的稳定，又可以解决多设备科学上网。
+家里已经有一台路由器在分配 IP 地址，怎么单独测试 OpenWrt 的 DHCP 设置？可以在 PVE 上建一个独立网桥，只接两台虚拟机。一台运行 OpenWrt，另一台用来观察修改地址池前后拿到的 IP 地址。整个过程不用改动家里的主路由。
 
-## 镜像安装
+## 先把测试网络隔开
 
-素材地址，[点击谷歌云盘下载](https://drive.google.com/file/d/1_PXwS0fft44T8TDA-LT-272MMcg0XvV6/view?usp=drive_link)
+在 PVE 节点的「系统 → 网络」里新建一个 Linux Bridge。这里用 `vmbr1` 举例，实际操作时选一个空闲的名称。网桥端口、IP 地址和网关都留空，保留宿主机原有的管理网桥。
 
-### 将文件镜像上传到PVE宿主机
-```
-scp -r -P 22 /Users/zzhpeng/Downloads/openwrt.zip  root@192.168.199.225:/tmp
-```
+两台虚拟机各用一张网卡，都接到 `vmbr1`。测试网桥不接物理网口，测试机也不再连接家庭局域网。
 
-### 登录系统
-```
-root@192.168.199.225
-```
+## 导入 OpenWrt 镜像
 
-### 还原镜像
-```cd
-root@xn:~# cd /tmp/
-root@xn:/tmp# unzip openwrt.zip 
-Archive:  openwrt.zip
-   creating: openwrt/
-  inflating: __MACOSX/._openwrt      
-  inflating: openwrt/Openwrt.img     
-  inflating: __MACOSX/openwrt/._Openwrt.img  
-  inflating: openwrt/img2kvm         
-  inflating: __MACOSX/openwrt/._img2kvm 
-  
-root@xn:/tmp# cd openwrt/
-root@xn:/tmp/openwrt# ls -la
-total 324128
-drwxr-xr-x  2 root root      4096 Jul 30 14:05 .
-drwxrwxrwt 11 root root      4096 Aug 22 09:16 ..
--rw-rw-r--  1 root root     18608 Jul 20  2023 img2kvm
--rw-rw-r--  1 root root 331874304 Nov 16  2022 Openwrt.img
-root@xn:/tmp/openwrt# chmod +x img2kvm
-root@xn:/tmp/openwrt# ./img2kvm ./Openwrt.img 102 vm-102-disk-0     
-Converting file system to qcow2 format ...
-... Done.
-Importing disk to the VM 102 ...
-```
+1. 准备与虚拟机架构匹配的 OpenWrt 磁盘镜像，解压后上传到 PVE 宿主机。
+2. 新建一台虚拟机。假设虚拟机 ID 是 `102`，镜像在 `/tmp/Openwrt.img`，目标存储是 `local-lvm`，在宿主机上运行 `qm importdisk 102 /tmp/Openwrt.img local-lvm`。这三个参数要按实际情况替换。
+3. 打开虚拟机的「硬件」页面，双击新出现的「未使用的磁盘」，将它挂载到虚拟机。
+4. 在「选项 → 引导顺序」里将这块磁盘设为第一启动项。核对网桥后开机，从 PVE 控制台查看启动信息。
 
-### 扩展磁盘，原来的镜像只有320M，扩展到2G。
+这次用的镜像只有 320 MB，我把虚拟磁盘扩到了 2 GB。扩容前先克隆一份虚拟机。扩容后除了看 PVE 里的磁盘大小，还要在 OpenWrt 控制台执行 `df -h`，确认文件系统实际可用的空间。
 
-这里引用别人的[blog 给OpenWrt软件空间扩容](https://www.wort.cloud/post/notes/%E7%BB%99openwrt%E8%BD%AF%E4%BB%B6%E7%A9%BA%E9%97%B4%E6%89%A9%E5%AE%B9/)。这里需要注意，操作前做好镜像克隆以便还原，
-操作错了不用重新开始。
+## 用两次租约验证地址池
 
-### 更换v2ray版本
+假设家庭网络用的是 `192.168.1.0/24`，测试网络可以选另一个网段，例如 `192.168.50.0/24`。在 OpenWrt 控制台把 LAN 地址设为 `192.168.50.1/24`，再按下面的步骤测试。
 
-我的机场节点是用v2ray，不知道什么版本，直接用原本的v2ray 4.26版本无法使用，然后尝试了4.0最新版本的4.45就解决了。
+1. 在 LAN 上启用 DHCP，起始偏移量填 `100`，地址数量填 `20`。让测试机自动获取地址，检查它拿到的地址是否在 `192.168.50.100` 到 `192.168.50.119` 之间。
+2. 在测试机上运行 `ping 192.168.50.1`，确认能连到 OpenWrt。再到 OpenWrt 的 DHCP 租约列表里，按测试机的 MAC 地址核对这条记录。
+3. 把起始偏移量改为 `150`，地址数量仍为 `20`，保存并应用。让测试机释放旧租约并重新获取地址，这次应落在 `192.168.50.150` 到 `192.168.50.169` 之间。
 
-查看原来的v2ray版本：
-```
-root@OpenWrt:/usr/bin/v2ray# /usr/bin/v2ray/v2ray
-V2Ray 4.26.0 (OpenWrt) Lean (go1.14.4 linux/amd64)
-A unified platform for anti-censorship.
-2024/08/23 09:08:19 Using config from STDIN
-2024/08/23 09:08:19 [Info] v2ray.com/core/main/jsonem: Reading config: stdin:
-```
-
-源文件手动下载[https://github.com/v2fly/v2ray-core/releases](https://github.com/v2fly/v2ray-core/releases)，然后通过openwrt的文件
-上传上去到/tmp/upload/，或者scp上传。
-
-scp指令如下
-
-```angular2html
-scp -r -P 22 /Users/zzhpeng/Downloads/openwrt.zip  root@192.168.199.11:/tmp/upload/
-```
-
-更换v2ray 4.45版本
-```
-root@OpenWrt:/usr/bin/v2ray# uname -a
-Linux OpenWrt 4.19.131 #0 SMP Thu Jul 30 00:46:16 2020 x86_64 GNU/Linux
-
-//解压
-root@OpenWrt:/usr/bin/v2ray# cd /tmp/upload/
-root@OpenWrt:/tmp/upload# unzip -d v2ray4.45 v2ray-linux-64.zip
-Archive:  v2ray-linux-64.zip
-inflating: v2ray4.45/v2ray         
-inflating: v2ray4.45/config.json   
-inflating: v2ray4.45/vpoint_socks_vmess.json  
-inflating: v2ray4.45/geoip-only-cn-private.dat  
-inflating: v2ray4.45/vpoint_vmess_freedom.json  
-inflating: v2ray4.45/geosite.dat   
-inflating: v2ray4.45/geoip.dat     
-creating: v2ray4.45/systemd/
-creating: v2ray4.45/systemd/system/
-inflating: v2ray4.45/systemd/system/v2ray@.service  
-inflating: v2ray4.45/systemd/system/v2ray.service  
-inflating: v2ray4.45/v2ctl         
-
-//添加执行权限
-root@OpenWrt:/tmp/upload# cd v2ray4.45/
-root@OpenWrt:/tmp/upload/v2ray4.45# chmod +x v2ray
-
-//测试
-root@OpenWrt:/tmp/upload/v2ray4.45# /tmp/upload/v2ray4.45/v2ray
-V2Ray 4.45.0 (V2Fly, a community-driven edition of V2Ray.) Custom (go1.18.1 linux/amd64)
-A unified platform for anti-censorship.
-2024/08/23 09:17:21 Using default config:  /tmp/upload/v2ray4.45/config.json
-2024/08/23 09:17:21 [Info] main/jsonem: Reading config: /tmp/upload/v2ray4.45/config.json
-2024/08/23 09:17:22 [Warning] V2Ray 4.45.0 started
-
-//备份原来的v2ray
-root@OpenWrt:/tmp/upload/v2ray4.45# mv /usr/bin/v2ray/v2ray  /usr/bin/v2ray/v2ray-bk
-
-//将新的复制份过去
-root@OpenWrt:/tmp/upload/v2ray4.45# cp /tmp/upload/v2ray4.45/ /tmp/upload/v2ray/v2ray
-```
-
-## 效果
-
-![openwrt-passwall](img/2024-07-30-pve-add-openwrt/openwrt-passwall.png)
-
-
-## 迭代
-
-* 2024年07月30日 14:50:54 初稿
-
-## 参考
-
-- 1、[给OpenWrt软件空间扩容](https://www.wort.cloud/post/notes/%E7%BB%99openwrt%E8%BD%AF%E4%BB%B6%E7%A9%BA%E9%97%B4%E6%89%A9%E5%AE%B9)
+如果测试机一直拿不到地址，先检查两张虚拟网卡是否接在同一个网桥上，再核对 OpenWrt 的 LAN 接口和 DHCP 设置。这个测试网络没有配置外网出口，能拿到预期地址并连通 LAN 接口，就完成了测试。

@@ -132,21 +132,15 @@ ip link set enp1s0 up
 <div class="post-preview">
     <a href="/pve-add-openwrt.html">
         <h2 class="post-title">            
-            搭建旁路由+科学上网
+            在 PVE 上搭建 OpenWrt 局域网测试环境
         </h2>
         
         <div class="post-content-preview">
-            起因
+            家里已经有一台路由器在分配 IP 地址，怎么单独测试 OpenWrt 的 DHCP 设置？可以在 PVE 上建一个独立网桥，只接两台虚拟机。一台运行 OpenWrt，另一台用来观察修改地址池前后拿到的 IP 地址。整个过程不用改动家里的主路由。
 
-旁路由可以不影响主路由的稳定，又可以解决多设备科学上网。
+先把测试网络隔开
 
-镜像安装
-
-素材地址，点击谷歌云盘下载
-
-将文件镜像上传到PVE宿主机
-scp -r -P 22 /Users/zzhpeng/Downloads/openwrt.zip  root@192.168.199.225:/tmp
-...
+在 PVE 节点的「系统 ...
         </div>
     </a>
     <p class="post-meta">Posted by chunpat on August 4, 2024</p>
